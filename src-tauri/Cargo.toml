@@ -1,0 +1,15 @@
+[package]
+name = "tp-smart-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-shell = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-log = "2"
+log = "0.4"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

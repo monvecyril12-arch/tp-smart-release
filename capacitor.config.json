@@ -1,0 +1,6 @@
+{
+  "appId": "com.tp.smart.mobile",
+  "appName": "TP Smart",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}

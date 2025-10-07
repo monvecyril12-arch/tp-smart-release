@@ -1,0 +1,97 @@
+name: Release Compagnon TP (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ 'v*', 'release-*' ]
+
+jobs:
+  build-sign-publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build Tauri bundle
+        run: npx @tauri-apps/cli@latest build
+
+      - name: Decode PFX (from secret)
+        if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+        shell: powershell
+        run: |
+          $b64 = '${{ secrets.WINDOWS_CERT_PFX_BASE64 }}'
+          $out = Join-Path $env:TEMP 'windows_cert.pfx'
+          [System.IO.File]::WriteAllBytes($out, [System.Convert]::FromBase64String($b64))
+          Write-Output "Wrote PFX to $out"
+
+      - name: Find installer exe
+        id: findexe
+        shell: powershell
+        run: |
+          $exe = Get-ChildItem -Path src-tauri\target\release\bundle -Recurse -Include *.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error 'No installer .exe found'; exit 1 }
+          Write-Output "Found: $($exe.FullName)"
+          echo "::set-output name=path::$($exe.FullName)"
+
+      - name: Sign installer (signtool)
+        if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+        shell: powershell
+        run: |
+          $pfx = Join-Path $env:TEMP 'windows_cert.pfx'
+          $exe = '${{ steps.findexe.outputs.path }}'
+          Write-Output "Signing $exe using $pfx"
+          $signtool = 'C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe'
+          if (-not (Test-Path $signtool)) { Write-Error 'signtool.exe not found on runner'; exit 1 }
+          & $signtool sign /f $pfx /p "${{ secrets.WINDOWS_CERT_PASSWORD }}" /tr http://timestamp.digicert.com /td sha256 /fd sha256 $exe
+
+      - name: Upload signed installer to S3
+        if: ${{ secrets.AWS_ACCESS_KEY_ID != '' }}
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Copy installer to S3 bucket
+        if: ${{ secrets.AWS_ACCESS_KEY_ID != '' }}
+        run: |
+          $exe = '${{ steps.findexe.outputs.path }}'
+          $bucket = '${{ secrets.S3_BUCKET }}'
+          Write-Output "Uploading $exe to s3://$bucket/"
+          aws s3 cp "$exe" "s3://$bucket/" --acl bucket-owner-full-control
+        shell: powershell
+
+      - name: Create GitHub Release
+        id: release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref_name }}
+          release_name: "Compagnon TP ${{ github.ref_name }}"
+          body: "Automated release of Compagnon TP for Windows"
+
+      - name: Upload signed installer to release
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.release.outputs.upload_url }}
+          asset_path: ${{ steps.findexe.outputs.path }}
+          asset_name: ${{ steps.findexe.outputs.path | basename }}
+          asset_content_type: application/octet-stream

@@ -1,0 +1,57 @@
+{
+  "name": "tp-smart",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "dev:open": "powershell -NoProfile -Command \"Start-Process 'http://127.0.0.1:5173/'; npx vite --host 127.0.0.1 --port 5173\"",
+  "dev:detach": "cmd /c start \"Compagnon TP Vite\" /B npx vite --host 127.0.0.1 --port 5173",
+    "stop:dev": "powershell -NoProfile -File ./scripts/stop_dev_background.ps1",
+    "start:dev:background": "powershell -NoProfile -File ./scripts/start_dev_background.ps1",
+    "prebuild": "npm run generate:brand",
+    "build": "vite build",
+    "generate:brand": "python tools/generate_brand.py",
+    "watch:brand": "chokidar \"tools/**\" -c \"python tools/generate_brand.py\"",
+    "preview": "vite preview",
+    "tauri:dev": "npx @tauri-apps/cli@latest dev",
+    "tauri:build": "npx @tauri-apps/cli@latest build",
+    "build:tauri": "npm run build && npx @tauri-apps/cli@latest build",
+    "build:windows": "npm run build:tauri && node ./scripts/copy_installer_to_desktop.cjs",
+    "zip:playstore": "pwsh ./scripts/zip_playstore_assets.ps1",
+  "mobile:init": "npx cap init 'Compagnon TP' com.compagnon.tp.mobile --web-dir=dist",
+    "android:sync": "npx cap sync android",
+    "android:open": "npx cap open android",
+    "android:build": "npm run build && npx cap copy android && npx cap open android",
+    "test:e2e": "playwright test"
+  },
+  "brand": {
+    "generate": "python tools/generate_brand.py"
+  },
+  "capacitor": {
+    "webDir": "dist"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "framer-motion": "^10.12.6",
+    "jspdf": "^2.5.1",
+    "lucide-react": "^0.453.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3",
+    "@capacitor/core": "^7.4.3",
+    "@playwright/test": "^1.55.1",
+    "@tauri-apps/cli": "^2.0.0",
+    "@types/react": "^18.2.66",
+    "@types/react-dom": "^18.2.22",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "chokidar-cli": "^3.0.0",
+    "postcss": "^8.4.41",
+    "tailwindcss": "^3.4.10",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.0"
+  }
+}

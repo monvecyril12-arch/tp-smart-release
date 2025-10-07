@@ -1,0 +1,11 @@
+{
+  "icons": {
+    "icon_32": "src-tauri/icons/icon_32x32.png",
+    "icon_128": "src-tauri/icons/icon_128x128.png",
+    "icon_256": "src-tauri/icons/icon_256x256.png",
+    "icon_512": "public/brand/tp_smart_icon_512.png"
+  },
+  "splash": {
+    "1280x720": "public/brand/tp_smart_splash_1280x720.jpg"
+  }
+}

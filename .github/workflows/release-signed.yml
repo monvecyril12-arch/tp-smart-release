@@ -1,0 +1,131 @@
+name: Release - Build & Sign
+
+on:
+  workflow_dispatch: {}
+  release:
+    types: [published]
+
+jobs:
+  build-and-sign-windows:
+    name: Build (Windows) and optional Sign
+    runs-on: windows-latest
+    env:
+      WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+      WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build Tauri (Windows bundle)
+        run: npm run build:tauri
+
+      - name: Find produced installer
+        id: find_installer
+        run: |
+          $p = Get-ChildItem -Path src-tauri/target/release/bundle -Recurse -Include '*.exe','*.msi' | Select-Object -First 1
+          if (-not $p) { Write-Error 'No installer found in src-tauri/target/release/bundle'; exit 1 }
+          Write-Host "Installer: $($p.FullName)"
+          echo "::set-output name=installer::$($p.FullName)"
+
+      - name: Upload unsigned installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: ${{ steps.find_installer.outputs.installer }}
+
+      - name: Sign installer (Windows) if PFX secret present
+        if: env.WINDOWS_SIGN_PFX_BASE64 != ''
+        run: |
+          # Decode PFX from secret and write file
+          $bytes = [System.Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64)
+          [System.IO.File]::WriteAllBytes('signcert.pfx', $bytes)
+
+          # Find installer
+          $installer = '${{ steps.find_installer.outputs.installer }}'
+          Write-Host "Signing $installer"
+
+          # Sign using signtool (assumes signtool is available on runner)
+          signtool sign /f signcert.pfx /p $env:WINDOWS_SIGN_PFX_PASSWORD /tr http://timestamp.digicert.com /td sha256 /fd sha256 "$installer"
+
+      - name: Create or update GitHub Release and attach artifacts
+        if: env.WINDOWS_SIGN_PFX_BASE64 != ''
+        uses: softprops/action-gh-release@v1
+        with:
+          files: ${{ steps.find_installer.outputs.installer }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload signed installer as artifact fallback
+        if: env.WINDOWS_SIGN_PFX_BASE64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-installer
+          path: ${{ steps.find_installer.outputs.installer }}
+
+  # (Optional) Android signing job outline — requires Android SDK on runner and secrets defined
+  build-android:
+    name: Build Android (optional)
+    runs-on: ubuntu-latest
+    if: always()
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Setup Java
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Android SDK tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget unzip
+          mkdir -p $ANDROID_SDK_ROOT/cmdline-tools
+          wget https://dl.google.com/android/repository/commandlinetools-linux-9123335_latest.zip -O cmdline-tools.zip
+          unzip cmdline-tools.zip -d $ANDROID_SDK_ROOT/cmdline-tools
+          yes | $ANDROID_SDK_ROOT/cmdline-tools/bin/sdkmanager --sdk_root=$ANDROID_SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+
+      - name: Decode keystore if present
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android.keystore
+          ls -l android.keystore
+
+      - name: Build Android AAB (via Capacitor/Gradle)
+        run: |
+          npm run build
+          npx cap sync android
+          cd android && ./gradlew bundleRelease -Pandroid.injected.signing.store.file=../android.keystore -Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD -Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS -Pandroid.injected.signing.key.password=$ANDROID_KEY_PASSWORD
+
+      - name: Upload AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-aab
+          path: android/app/build/outputs/bundle/release

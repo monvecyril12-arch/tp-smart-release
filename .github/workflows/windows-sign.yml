@@ -1,0 +1,46 @@
+name: Windows Build & Sign
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-and-sign:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+      - name: Install dependencies
+        run: npm ci || npm install
+      - name: Build frontend
+        run: npm run build
+      - name: Build Tauri bundle
+        run: npx @tauri-apps/cli@latest build
+      - name: Decode Windows certificate
+        if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+        run: |
+          echo ${{ secrets.WINDOWS_CERT_PFX_BASE64 }} > cert_base64.txt
+          certutil -decode cert_base64.txt cert.pfx
+        shell: powershell
+      - name: Sign executable with signtool
+        if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+        run: |
+          $pfx = "${{ runner.temp }}\\cert.pfx"
+          Move-Item -Path cert.pfx -Destination $pfx
+          $exe = (Get-ChildItem -Path src-tauri\target\release\bundle -Recurse -Include *.exe | Select-Object -First 1).FullName
+          Write-Host "Signing $exe with $pfx"
+          & "C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe" sign /f $pfx /p "${{ secrets.WINDOWS_CERT_PASSWORD }}" /tr http://timestamp.digicert.com /td sha256 /fd sha256 $exe
+        shell: powershell
+      - name: Upload signed installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-windows-bundles
+          path: src-tauri/target/release/bundle/**

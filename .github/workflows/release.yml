@@ -1,0 +1,56 @@
+name: Build & Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm ci
+      - name: Build frontend
+        run: npm run build
+      - name: Setup Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          profile: minimal
+          toolchain: stable
+      - name: Build Tauri
+        run: npm run tauri:build
+      - name: Upload artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-bundles
+          path: src-tauri/target/release/bundle/**
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download artefacts
+        uses: actions/download-artifact@v4
+        with:
+          name: tauri-bundles
+      - name: Upload bundles to release
+        uses: ncipollo/release-action@v1
+        with:
+          artifacts: 'src-tauri/target/release/bundle/**'

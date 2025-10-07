@@ -1,0 +1,86 @@
+name: Android Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: ${{ runner.tool_cache }}/android-sdk
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '11'
+      - name: Install Android SDK
+        uses: r0adkll/setup-android@v2
+        with:
+          api-level: 33
+          build-tools: '33.0.2'
+          ndk: ''
+      - name: Install dependencies
+        run: npm ci || npm install
+      - name: Build web
+        run: npm run build
+      - name: Ensure Capacitor Android exists
+        run: |
+          npx cap add android || echo "android already added"
+      - name: Sync Capacitor
+        run: npx cap sync android
+      - name: Build Android (assembleRelease, may produce unsigned APK)
+        run: |
+          cd android
+          ./gradlew assembleRelease --no-daemon -Porg.gradle.jvmargs='-Xmx1024M'
+      - name: Decode keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      - name: Find unsigned APK
+        id: findapk
+        run: |
+          unsigned=$(find android/app/build -type f -name "*release-unsigned.apk" | head -n1)
+          echo "unsigned=$unsigned"
+          echo "::set-output name=unsigned::$unsigned"
+      - name: Sign APK with apksigner
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          unsigned=${{ steps.findapk.outputs.unsigned }}
+          if [ -z "$unsigned" ]; then echo "Unsigned APK not found"; exit 1; fi
+          build_tools=$(ls $ANDROID_HOME/build-tools | sort -V | tail -n1)
+          apksigner=$ANDROID_HOME/build-tools/$build_tools/apksigner
+          echo "Using apksigner: $apksigner"
+          $apksigner sign --ks android/app/upload-keystore.jks --ks-key-alias ${{ secrets.ANDROID_KEY_ALIAS }} --ks-pass pass:${{ secrets.ANDROID_KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.ANDROID_KEY_PASSWORD }} $unsigned
+          signed=${unsigned%'-unsigned.apk'}.apk
+          echo "Signed APK path: $signed"
+          echo "::set-output name=signed::$signed"
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Zipalign (optional)
+        if: steps.findapk.outputs.unsigned != ''
+        run: |
+          build_tools=$(ls $ANDROID_HOME/build-tools | sort -V | tail -n1)
+          zipalign=$ANDROID_HOME/build-tools/$build_tools/zipalign
+          signed=${{ steps.findapk.outputs.unsigned }}
+          signed=${signed%'-unsigned.apk'}.apk
+          if [ -f "$zipalign" ]; then
+            $zipalign -v -p 4 "$signed" "$signed" || true
+          fi
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: |
+            android/app/build/outputs/**/*.apk
